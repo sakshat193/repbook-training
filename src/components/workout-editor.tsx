@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronLeft, Circle, Download, LoaderCircle, Timer, TrendingUp } from 'lucide-react';
-import { PROGRAM, SetLog, Workout, progression, target, workoutInput } from '@/lib/domain';
+import { PROGRAM, SetLog, Workout, formatDate, progression, target, workoutInput } from '@/lib/domain';
 
 type Props = {
   workout: Workout; previous: Workout[]; dirty: boolean; busy: boolean; today: string;
@@ -15,6 +15,7 @@ type Validation = { message: string; exercise?: string; index?: number };
 
 export default function WorkoutEditor({ workout: w, previous, dirty, busy, today, deviceState, actionError, onUpdate, onSave, onClose, onTimer, onDate, onDownload }: Props) {
   const day = PROGRAM.find(day => day.id === w.day)!;
+  const previousSession = previous.find(workout => workout.day === w.day);
   const done = w.sets.filter(set => set.done).length;
   const [validation, setValidation] = useState<Validation | null>(null);
   const [review, setReview] = useState(false);
@@ -93,6 +94,14 @@ export default function WorkoutEditor({ workout: w, previous, dirty, busy, today
       <div><span className="quiet-label">{day.name} plan · {w.completed ? 'Completed session' : 'Workout in progress'}</span><h1 id="page-title">{day.title}</h1><p>{day.focus}</p></div>
       <span className={dirty ? 'save-state unsaved' : 'save-state'}>{deviceState || (dirty ? 'Unsaved changes' : w.version ? 'Saved to your book' : 'Not yet saved')}</span>
     </div>
+    {previousSession && <section className="info-note previous-session-notes" aria-labelledby="previous-session-notes-title">
+      <BookOpen size={17} aria-hidden="true"/>
+      <div>
+        <h2 id="previous-session-notes-title">Last session’s notes</h2>
+        <time dateTime={previousSession.date}>{formatDate(previousSession.date)}</time>
+        <p>{previousSession.notes.trim() ? previousSession.notes : 'No notes recorded.'}</p>
+      </div>
+    </section>}
     <div className="workout-toolbar">
       <label>Performed on<input aria-describedby="workout-date-help" type="date" value={w.date} max={today} min="2000-01-01" disabled={busy} onChange={event => { if (event.target.value) onDate(event.target.value); }}/></label>
       <label>Duration (minutes)<input aria-label="Workout duration in minutes" type="number" min="0" max="1440" inputMode="numeric" value={w.duration ? Math.round(w.duration / 60) : ''} placeholder="Optional" disabled={busy} onChange={event => update({ ...w, duration: Math.max(0, Number(event.target.value) * 60) })}/></label>

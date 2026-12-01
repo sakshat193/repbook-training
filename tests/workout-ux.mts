@@ -4,7 +4,7 @@ import path from 'node:path';
 import { PROGRAM } from '../src/lib/domain';
 
 const browser = await webkit.launch({ headless: true });
-const context = await browser.newContext({ ...devices['iPhone 13'] });
+const context = await browser.newContext({ ...devices['iPhone 13'], timezoneId: 'Asia/Kolkata' });
 const page = await context.newPage();
 const errors: string[] = [];
 page.on('pageerror', error => errors.push(error.message));
@@ -25,9 +25,26 @@ async function expectInViewport(locator: ReturnType<typeof page.locator>) {
   assert.ok(await locator.evaluate(node => { const rect = node.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= innerHeight; }), 'Feedback must be in the viewport');
 }
 try {
+  await page.clock.setFixedTime(new Date('2026-12-05T10:00:00Z'));
   await page.goto(process.env.TEST_URL || 'http://127.0.0.1:3001');
   await page.getByRole('button', { name: 'Explore the demo', exact: true }).click();
   await start('Mon');
+  const date = page.getByLabel('Performed on', { exact: true });
+  const notes = page.getByRole('textbox', { name: 'Session notes', exact: true });
+  const previousNotes = page.getByRole('region', { name: /Last session.*notes/ });
+  await expect(previousNotes).toContainText('No notes recorded.');
+  await date.fill('2026-11-30');
+  const lastNotes = 'Use a lower bench angle.\nKeep the last set controlled.';
+  await notes.fill(lastNotes);
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.getByText('Progress saved. Pick up here anytime.', { exact: true })).toBeVisible();
+  await date.fill('2026-12-05');
+  await expect(previousNotes.locator('time')).toHaveAttribute('datetime', '2026-11-30');
+  await expect(previousNotes).toContainText(lastNotes);
+  await expect(previousNotes).toBeInViewport({ ratio: 1 });
+  await expect(notes).toHaveValue('');
+  await notes.fill('Today: bench angle felt good.');
+  await expect(previousNotes).toContainText(lastNotes);
   await input('Incline dumbbell press set 1 weight kg').fill('15');
   await input('Incline dumbbell press set 1 reps').fill('10');
   await page.getByRole('button', { name: 'Finish workout', exact: true }).click();
@@ -66,6 +83,8 @@ try {
   assert.ok(await page.evaluate(() => scrollY < 100), 'Finishing returns to the top, not the old workout scroll position');
   await nav().getByRole('button', { name: 'History', exact: true }).click();
   await page.getByRole('button', { name: /Push.*4 logged sets.*Completed/ }).click();
+  await expect(notes).toHaveValue('Today: bench angle felt good.');
+  await expect(previousNotes).toContainText(lastNotes);
   await expect(input('Dumbbell shoulder press set 1 reps')).toHaveValue('8');
   await expect(page.getByRole('button', { name: 'Edit Dumbbell shoulder press set 1', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Back to plan', exact: true }).click();
@@ -104,7 +123,7 @@ try {
   await expect(page.getByRole('heading', { name: 'Make your next rep count.', exact: true })).toBeVisible();
   await expect(review).toHaveCount(0);
   assert.deepEqual(errors, []);
-  console.log('PASS: explicit Log/Edit states, read-only logged values, exercise completion badge, finish review includes entered sets, empty/invalid finish feedback in viewport, partial finish, completed-history reopening and all 14 Friday sets finishing.');
+  console.log('PASS: previous session notes in view, current notes saved separately, explicit Log/Edit states, read-only logged values, exercise completion badge, finish review includes entered sets, empty/invalid finish feedback in viewport, partial finish, completed-history reopening and all 14 Friday sets finishing.');
 } catch (error) {
   console.error('FEEDBACK', await page.locator('[role=alert]').evaluateAll(nodes => nodes.map(node => ({ text: node.textContent, top: node.getBoundingClientRect().top, viewport: innerHeight }))));
   throw error;

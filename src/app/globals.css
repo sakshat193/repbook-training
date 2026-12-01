@@ -38,6 +38,10 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .plan-date-note p, .date-help { font-size: 12px; line-height: 1.7; margin-top: 6px; }
 .date-help { margin-bottom: 12px; color: var(--muted); }
 .set-help { font-size: 12px; line-height: 1.7; margin: 10px 0 20px; }
+.previous-session-notes { font-size: 13px; }
+.previous-session-notes h2 { font-size: inherit; letter-spacing: normal; }
+.previous-session-notes time { color: var(--muted); }
+.previous-session-notes p { color: inherit; margin-top: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .check-set { flex-direction: column; gap: 2px; min-height: 52px; }
 .check-set > span { font-size: 10px; font-weight: 600; line-height: 1.2; }
 .check-set.checked { color: #fff; }
