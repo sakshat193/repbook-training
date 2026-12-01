@@ -9,8 +9,13 @@ import Chart from './chart';
 import WorkoutEditor from './workout-editor';
 
 type Tab = 'train' | 'progress' | 'weight' | 'history' | 'account';
+type View = { tab: Tab; workoutId?: string };
 const tabs = [{ id: 'train' as Tab, name: 'Train', icon: Dumbbell }, { id: 'progress' as Tab, name: 'Progress', icon: TrendingUp }, { id: 'weight' as Tab, name: 'Bodyweight', icon: Scale }, { id: 'history' as Tab, name: 'History', icon: BookOpen }];
 const blank: Data = { workouts: [], weights: [], tests: [] };
+function browserView(state: { repbook?: View } | null): View {
+  const view = state?.repbook;
+  return view && (view.tab === 'account' || tabs.some(tab => tab.id === view.tab)) ? view : { tab: 'train' };
+}
 function download(value: unknown, name: string) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a'); link.href = url; link.download = name; link.click();
@@ -22,9 +27,11 @@ export default function Repbook({ configured }: { configured: boolean }) {
   const [mode, setMode] = useState<'loading' | 'login' | 'live' | 'demo'>('loading');
   const [data, setData] = useState<Data>(blank);
   const [email, setEmail] = useState('');
-  const [tab, setTab] = useState<Tab>('train');
+  const [view, setView] = useState<View>({ tab: 'train' });
+  const { tab, workoutId } = view;
   const [selected, setSelected] = useState('monday');
   const [active, setActive] = useState<Workout | null>(null);
+  const [historyDraft, setHistoryDraft] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -43,12 +50,16 @@ export default function Repbook({ configured }: { configured: boolean }) {
   const [recoveries, setRecoveries] = useState<Draft[]>([]);
   const draftGeneration = useRef(0);
   const remoteSignOut = useRef<Promise<unknown> | null>(null);
+  const editing = tab === 'train' && !historyDraft ? active : tab === 'history' && workoutId
+    ? active?.id === workoutId ? active : data.workouts.find(workout => workout.id === workoutId)
+    : null;
 
   function restoreDraft(draft: Draft | null) {
     setActive(draft?.workout || null);
+    setHistoryDraft(!!draft?.fromHistory);
     setDirty(draft?.dirty || false);
     setRestUntil(draft?.restUntil || null);
-    if (draft) { setSelected(draft.workout.day); setTab('train'); }
+    if (draft && !draft.fromHistory) setSelected(draft.workout.day);
   }
   async function showDevice(client: DeviceSession) {
     const view = client.view();
@@ -87,7 +98,7 @@ export default function Repbook({ configured }: { configured: boolean }) {
     setSelected((PROGRAM.find(d => d.weekday >= weekday) || PROGRAM[0]).id);
     if (new URLSearchParams(window.location.search).has('auth_error')) {
       setSessionError('That sign-in link is invalid or expired. Request a new link and open it in the same browser.');
-      window.history.replaceState({}, '', '/');
+      window.history.replaceState(window.history.state, '', '/');
     }
     if (!configured) { setMode('login'); return; }
     async function initialize() {
@@ -120,6 +131,13 @@ export default function Repbook({ configured }: { configured: boolean }) {
     void initialize();
     return () => { cancelled = true; device.current?.close(); device.current = null; };
   }, [configured]);
+
+  useEffect(() => {
+    const restoreView = () => { setView(browserView(window.history.state)); setError(''); };
+    restoreView();
+    window.addEventListener('popstate', restoreView);
+    return () => window.removeEventListener('popstate', restoreView);
+  }, []);
 
   useEffect(() => {
     if (mode !== 'live') return;
@@ -156,12 +174,12 @@ export default function Repbook({ configured }: { configured: boolean }) {
     if (mode !== 'live' || !active || !device.current) return;
     const generation = ++draftGeneration.current;
     setDeviceSaved('saving');
-    void device.current.saveDraft(active, dirty, restUntil).then(() => {
+    void device.current.saveDraft(active, dirty, restUntil, historyDraft).then(() => {
       if (generation === draftGeneration.current) setDeviceSaved('saved');
     }).catch(() => {
       setDeviceSaved('error'); setStorageError('Your last edit could not be saved on this device. Export the session or save online before closing Chrome.');
     });
-  }, [active, dirty, restUntil, mode]);
+  }, [active, dirty, restUntil, historyDraft, mode]);
   useEffect(() => {
     const refresh = () => setToday(trainingDate());
     const id = setInterval(refresh, 60000);
@@ -182,13 +200,13 @@ export default function Repbook({ configured }: { configured: boolean }) {
   }, [restUntil]);
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 5000); return () => clearTimeout(id); }, [notice]);
   useEffect(() => {
-    if (!error || (tab === 'train' && active)) return;
+    if (!error || editing) return;
     const frame = requestAnimationFrame(() => {
       errorBanner.current?.focus({ preventScroll: true });
       errorBanner.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
     });
     return () => cancelAnimationFrame(frame);
-  }, [error, tab, active]);
+  }, [error, editing]);
 
   async function run(action: () => Promise<void>) {
     if (busyRef.current) return false;
@@ -196,24 +214,55 @@ export default function Repbook({ configured }: { configured: boolean }) {
     try { await action(); return true; } catch (e) { setError(e instanceof Error ? e.message : 'Please try again.'); return false; }
     finally { busyRef.current = false; setBusy(false); }
   }
-  const selectTab = (next: Tab) => { setTab(next); setError(''); window.scrollTo({ top: 0, behavior: 'instant' }); };
-  function start(day: string, date = today) {
+  function navigate(next: View, replace = false) {
+    const current = browserView(window.history.state);
+    if (current.tab !== next.tab || current.workoutId !== next.workoutId) {
+      const state = { ...window.history.state, repbook: next };
+      if (replace) window.history.replaceState(state, '');
+      else window.history.pushState(state, '');
+    }
+    setView(next); setError(''); window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  const selectTab = (next: Tab) => navigate({ tab: next });
+  function leaveHistory(id: string) {
+    const current = browserView(window.history.state);
+    if (current.tab === 'history' && current.workoutId === id) window.history.back();
+  }
+  function openHistory(id: string) {
+    const current = browserView(window.history.state);
+    if (current.tab !== 'history' || current.workoutId) selectTab('history');
+    navigate({ tab: 'history', workoutId: id });
+  }
+  function confirmReplace() {
+    return !dirty || window.confirm('You have unsaved changes. Discard them and open this workout?');
+  }
+  function start(day: string, date = today, fromHistory = false) {
     if (busyRef.current) return;
     const parsed = dateInput.safeParse(date);
     if (!parsed.success) { setError(parsed.error.issues[0].message); return; }
-    if (active && dirty && !window.confirm('You have unsaved changes. Discard them and open this workout?')) return;
+    if (!confirmReplace()) return;
     const saved = data.workouts.find(w => w.day === day && w.date === date);
-    setActive(saved ? structuredClone(saved) : newWorkout(day, date));
-    setSelected(day); setDirty(false); setError(''); setTab('train'); setRestUntil(null); window.scrollTo({ top: 0, behavior: 'instant' });
+    const workout = saved ? structuredClone(saved) : newWorkout(day, date);
+    setActive(workout); setHistoryDraft(fromHistory); setDirty(false); setRestUntil(null);
+    if (fromHistory) navigate({ tab: 'history', workoutId: workout.id }, true);
+    else { setSelected(day); selectTab('train'); }
   }
-  function update(next: Workout) { setActive(next); setDirty(true); setError(''); }
+  function update(next: Workout) {
+    if (active?.id !== next.id && !confirmReplace()) return false;
+    if (active?.id !== next.id) { setHistoryDraft(tab === 'history'); setRestUntil(null); }
+    setActive(next); setDirty(true); setError('');
+    return true;
+  }
   async function saveWorkout(workout: Workout, complete: boolean): Promise<boolean> {
+    if (active?.id !== workout.id && !confirmReplace()) return false;
     const parsed = workoutInput.safeParse(workout);
     if (!parsed.success) { setError(parsed.error.issues[0].message); return false; }
+    const fromHistory = active?.id === workout.id ? historyDraft : tab === 'history';
+    const workoutRest = active?.id === workout.id ? restUntil : null;
     return run(async () => {
       const next = { ...parsed.data, version: parsed.data.version + 1 };
       if (mode === 'live' && device.current) {
-        await device.current.enqueue({ action: 'workout', value: parsed.data }, complete ? null : { workout: next, restUntil });
+        await device.current.enqueue({ action: 'workout', value: parsed.data }, complete ? null : { workout: next, restUntil: workoutRest, fromHistory });
         setStorageError('');
         void device.current.sync();
       } else {
@@ -221,9 +270,12 @@ export default function Repbook({ configured }: { configured: boolean }) {
         next.version = result.version;
         setData(d => applyMutation(d, { action: 'workout', value: parsed.data }, next.version));
       }
-      setActive(complete ? null : next); setDirty(false);
+      setActive(complete ? null : next); setHistoryDraft(fromHistory); setDirty(false); setRestUntil(complete ? null : workoutRest);
       setNotice(complete ? mode === 'live' && device.current ? 'Workout finished and saved on this device. Cloud sync will retry when connected.' : 'Workout finished. Another session in the book.' : mode === 'live' && device.current ? 'Saved on this device. Cloud sync will retry when connected.' : 'Progress saved. Pick up here anytime.');
-      if (complete) { setRestUntil(null); window.scrollTo({ top: 0, behavior: 'instant' }); }
+      if (complete) {
+        if (tab === 'history') leaveHistory(workout.id);
+        else window.scrollTo({ top: 0, behavior: 'instant' });
+      }
     });
   }
   async function saveEntry(kind: 'weight' | 'test', value: unknown) {
@@ -247,9 +299,13 @@ export default function Repbook({ configured }: { configured: boolean }) {
     });
   }
   async function closeWorkout() {
+    if (tab === 'history' && workoutId) {
+      if (editing !== active || !historyDraft) { leaveHistory(workoutId); return; }
+    }
     if (dirty && !confirm('Discard this device draft? Saved progress and queued saves will stay.')) return;
     if (mode === 'live') await device.current?.clearDraft();
     setActive(null); setDirty(false); setRestUntil(null);
+    if (tab === 'history' && workoutId) leaveHistory(workoutId);
   }
   async function signOut() {
     if ((dirty || deviceView?.pending.length) && !confirm('Sign out and erase device drafts and unsynced saves? Export them first if you want a copy.')) return;
@@ -268,11 +324,19 @@ export default function Repbook({ configured }: { configured: boolean }) {
   const week = localDate(monday);
   const scheduled = new Date(monday); scheduled.setDate(scheduled.getDate() + day.weekday - 1);
   const scheduledDate = localDate(scheduled);
-  const scheduledWorkout = data.workouts.find(w => w.day === day.id && w.date === scheduledDate);
-  const weekDone = new Set(data.workouts.filter(w => w.completed && w.date >= week && w.date <= today).map(w => w.day)).size;
+  const loggedDates = new Map<string, string>();
+  for (const workout of data.workouts) {
+    if (!workout.completed || workout.date < week || workout.date > today) continue;
+    const latest = loggedDates.get(workout.day);
+    if (!latest || workout.date > latest) loggedDates.set(workout.day, workout.date);
+  }
+  const loggedDate = loggedDates.get(day.id);
+  const savedDate = loggedDate ?? data.workouts.find(w => w.day === day.id && w.date === scheduledDate)?.date;
+  const planDate = savedDate ?? scheduledDate;
+  const weekDone = loggedDates.size;
 
   return <div className="app-shell">
-    <aside className="sidebar"><Brand/><div className="sidebar-caption">A stronger kind of routine.</div><nav aria-label="Main navigation">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'nav-item selected' : 'nav-item'} onClick={() => selectTab(t.id)}><t.icon size={20}/>{t.name}{t.id === 'train' && active && <span className="nav-live"/>}</button>)}</nav><div className="sidebar-bottom"><div className="private-note"><ShieldCheck size={20}/><span>{mode === 'demo' ? 'Sample training book' : 'Your private training book'}<small>{mode === 'demo' ? 'Explore before signing in' : 'Only your account has access'}</small></span></div><button className={tab === 'account' ? 'nav-item selected' : 'nav-item'} onClick={() => selectTab('account')}>Account & data <ChevronRight size={17}/></button></div></aside>
+    <aside className="sidebar"><Brand/><div className="sidebar-caption">A stronger kind of routine.</div><nav aria-label="Main navigation">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'nav-item selected' : 'nav-item'} onClick={() => selectTab(t.id)}><t.icon size={20}/>{t.name}{t.id === 'train' && active && !historyDraft && <span className="nav-live"/>}</button>)}</nav><div className="sidebar-bottom"><div className="private-note"><ShieldCheck size={20}/><span>{mode === 'demo' ? 'Sample training book' : 'Your private training book'}<small>{mode === 'demo' ? 'Explore before signing in' : 'Only your account has access'}</small></span></div><button className={tab === 'account' ? 'nav-item selected' : 'nav-item'} onClick={() => selectTab('account')}>Account & data <ChevronRight size={17}/></button></div></aside>
     <div className="main-shell"><header className="topbar"><div className="mobile-brand"><Brand/></div><div className="breadcrumb">Your training, on record.</div><div className="top-actions"><span className="date-label">{new Date(`${today}T12:00:00`).toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' })}</span><button className="avatar" aria-label="Account and data" onClick={() => selectTab('account')}>{mode === 'demo' ? 'D' : email[0]?.toUpperCase()}</button></div></header>
     {mode === 'demo' && <div className="demo-banner"><span><strong>Demo mode</strong> Sample data. Changes reset on refresh.</span><button onClick={() => { if (dirty && !confirm('Leave demo and discard unsaved changes?')) return; setActive(null); setDirty(false); setData(blank); setMode('login'); }}>Use my own account <ArrowRight size={14}/></button></div>}
     <section className="device-strip" aria-label="Connection and saved data" hidden={mode !== 'live'}>
@@ -281,22 +345,48 @@ export default function Repbook({ configured }: { configured: boolean }) {
       {deviceView?.error && <p role="alert">{deviceView.error}</p>}
       {!offlineReady && <small>Keep the app open online until offline reload is ready.</small>}
       {(deviceView?.pending.length || 0) > 0 && <details><summary>Review pending saves</summary>{deviceView?.pending.some(p => p.error) && <p role="alert">A cloud record changed elsewhere. Your device copy is retained. Export it before discarding queued changes.</p>}<button className="text-button" onClick={() => download(deviceView?.pending, 'repbook-pending.json')}><Download size={14}/>Export pending saves</button><button className="text-button" disabled={busy || deviceView?.status === 'syncing'} onClick={() => run(async () => { if (!confirm('Discard queued changes and the current device draft? Some requests may already have reached the cloud.')) return; await device.current?.clearDraft(); await device.current?.discardPending(); setActive(null); setDirty(false); })}>Discard queued changes</button><button className="text-button" onClick={() => void device.current?.sync()}>Retry cloud sync</button></details>}
-      {recoveries.length > 0 && <details open><summary>Recovered device drafts</summary>{recoveries.map(draft => <button className="text-button" key={draft.key} onClick={() => { if (dirty && !confirm('Replace the open draft with this recovered draft?')) return; device.current?.recover(draft); restoreDraft(draft); setRecoveries(r => r.filter(d => d.key !== draft.key)); }}>Resume {PROGRAM.find(d => d.id === draft.workout.day)?.title} · {formatDate(draft.workout.date, true)}</button>)}</details>}
+      {recoveries.length > 0 && <details open><summary>Recovered device drafts</summary>{recoveries.map(draft => <button className="text-button" key={draft.key} onClick={() => { if (dirty && !confirm('Replace the open draft with this recovered draft?')) return; device.current?.recover(draft); restoreDraft(draft); if (draft.fromHistory) openHistory(draft.workout.id); else selectTab('train'); setRecoveries(r => r.filter(d => d.key !== draft.key)); }}>Resume {PROGRAM.find(d => d.id === draft.workout.day)?.title} · {formatDate(draft.workout.date, true)}</button>)}</details>}
     </section><main className="main-content" id="main-content"><a className="skip-link" href="#page-title">Skip to content</a>
-      {error && !(tab === 'train' && active) && <div className="error-banner" role="alert" tabIndex={-1} ref={errorBanner}><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError('')}><X size={18}/></button></div>}
-      {tab === 'train' && !active && <>
+      {error && !editing && <div className="error-banner" role="alert" tabIndex={-1} ref={errorBanner}><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError('')}><X size={18}/></button></div>}
+      {active && historyDraft && dirty && !editing && <button className="text-button" onClick={() => openHistory(active.id)}>Resume workout draft · {formatDate(active.date, true)}</button>}
+      {tab === 'train' && !editing && <>
         <div className="page-heading"><div><span className="quiet-label">Consistency over perfection</span><h1 id="page-title">Make your next rep count.</h1><p>Five days. A clear plan. Progress you can see.</p></div><div className="week-pill"><Flame size={18}/><b>{weekDone}/5</b> this week</div></div>
-        <section className="week-strip" aria-label="Weekly workout schedule">{Array.from({ length: 7 }, (_, i) => { const date = new Date(monday); date.setDate(date.getDate() + i); const plan = PROGRAM.find(d => d.weekday === date.getDay()); const logged = data.workouts.some(w => w.day === plan?.id && w.date === localDate(date) && w.completed); return plan ? <button key={i} className={`week-day ${selected === plan.id ? 'active' : ''} ${localDate(date) === today ? 'today' : ''}`} onClick={() => setSelected(plan.id)} aria-pressed={selected === plan.id}><span>{plan.name.slice(0, 3)}</span><strong>{date.getDate()}</strong><small>{logged ? <><Check size={12}/> Logged</> : plan.title.split(' &')[0]}</small></button> : <div key={i} className="week-day rest-day"><span>{date.toLocaleDateString('en', { weekday: 'short' })}</span><strong>{date.getDate()}</strong><small>Rest</small></div>; })}</section>
-        <div className="dashboard-grid"><section className="panel plan-panel"><div className="plan-heading"><div><div className="subtle-heading">{day.name}&apos;s workout</div><h2>{day.title}</h2><p>{day.focus}</p></div><span className="plan-illustration"><Dumbbell size={34} strokeWidth={1.5}/></span></div><div className="plan-metadata"><span><Activity size={15}/>{day.exercises.length} exercises</span><span><Target size={15}/>{day.exercises.reduce((s, e) => s + e.sets, 0)} sets</span><span><Clock3 size={15}/>2–3 min compound rest</span></div><div className="exercise-preview">{day.exercises.map((e, i) => <div className="preview-row" key={e.id}><span className="exercise-number">{String(i + 1).padStart(2, '0')}</span><div><strong>{e.name}</strong><small>{e.kind === 'cardio' ? 'Moderate effort · before abs' : e.kind === 'negative' ? '3–5 sec descent per rep' : e.kind === 'assisted' ? 'Controlled reps with assistance' : e.kind === 'weighted' ? 'Controlled reps' : 'Bodyweight'}</small></div><span className="target-pill">{target(e)}</span></div>)}</div>{day.note && <p className="plan-note"><BookOpen size={16}/>{day.note}</p>}<div className="plan-date-note"><strong>Scheduled {formatDate(scheduledDate, true)}</strong><p>{scheduledDate > today ? 'Preview your upcoming plan. Record results after you train.' : scheduledDate < today ? 'Backfill only if you trained that day. A missed workout stays unlogged.' : 'Log the work you actually do today.'}</p></div><div className="plan-footer"><button className="primary" disabled={scheduledDate > today} onClick={() => start(day.id, scheduledDate)}>{scheduledDate > today ? `Upcoming · ${formatDate(scheduledDate, true)}` : scheduledWorkout ? `Open ${formatDate(scheduledDate, true)} workout` : scheduledDate < today ? `Log workout from ${formatDate(scheduledDate, true)}` : 'Start workout'}<ArrowRight size={18}/></button>{scheduledDate !== today && <button className="secondary" onClick={() => start(day.id, today)}>Do this workout today</button>}</div></section>
-        <aside className="dashboard-aside"><section className="panel weekly-panel"><div className="section-title"><h3>This week</h3><span className="blue-dot"/></div><div className="week-tally"><strong>{weekDone}<span> / 5</span></strong><span>sessions<br/>in the book</span></div><div className="week-bars">{PROGRAM.map(d => <div key={d.id} className={data.workouts.some(w => w.completed && w.day === d.id && w.date >= week && w.date <= today) ? 'filled' : ''}><span>{d.name[0]}</span></div>)}</div><p>{weekDone === 5 ? 'Your week is complete. Make room for recovery.' : 'Every logged session is a step forward.'}</p></section>
+        <section className="week-strip" aria-label="Weekly workout schedule">
+          {Array.from({ length: 7 }, (_, i) => {
+            const date = new Date(monday); date.setDate(date.getDate() + i);
+            const plan = PROGRAM.find(d => d.weekday === date.getDay());
+            if (!plan) return <div key={i} className="week-day rest-day"><span>{date.toLocaleDateString('en', { weekday: 'short' })}</span><strong>{date.getDate()}</strong><small>Rest</small></div>;
+            return <button key={i} className={`week-day ${selected === plan.id ? 'active' : ''} ${localDate(date) === today ? 'today' : ''}`} onClick={() => setSelected(plan.id)} aria-pressed={selected === plan.id}>
+              <span>{plan.name.slice(0, 3)}</span><strong>{date.getDate()}</strong><small>{loggedDates.has(plan.id) ? <><Check size={12}/> Logged</> : plan.title.split(' &')[0]}</small>
+            </button>;
+          })}
+        </section>
+        <div className="dashboard-grid"><section className="panel plan-panel"><div className="plan-heading"><div><div className="subtle-heading">{day.name}&apos;s workout</div><h2>{day.title}</h2><p>{day.focus}</p></div><span className="plan-illustration"><Dumbbell size={34} strokeWidth={1.5}/></span></div><div className="plan-metadata"><span><Activity size={15}/>{day.exercises.length} exercises</span><span><Target size={15}/>{day.exercises.reduce((s, e) => s + e.sets, 0)} sets</span><span><Clock3 size={15}/>2–3 min compound rest</span></div><div className="exercise-preview">{day.exercises.map((e, i) => <div className="preview-row" key={e.id}><span className="exercise-number">{String(i + 1).padStart(2, '0')}</span><div><strong>{e.name}</strong><small>{e.kind === 'cardio' ? 'Moderate effort · before abs' : e.kind === 'negative' ? '3–5 sec descent per rep' : e.kind === 'assisted' ? 'Controlled reps with assistance' : e.kind === 'weighted' ? 'Controlled reps' : 'Bodyweight'}</small></div><span className="target-pill">{target(e)}</span></div>)}</div>{day.note && <p className="plan-note"><BookOpen size={16}/>{day.note}</p>}
+          <div className="plan-date-note">
+            <strong>Scheduled {formatDate(scheduledDate, true)}</strong>
+            <p>{loggedDate ? `Logged on ${formatDate(loggedDate, true)}.` : scheduledDate > today ? 'Preview your upcoming plan. Record results after you train.' : scheduledDate < today ? 'Backfill only if you trained that day. A missed workout stays unlogged.' : 'Log the work you actually do today.'}</p>
+          </div>
+          <div className="plan-footer">
+            <button className="primary" disabled={planDate > today} onClick={() => start(day.id, planDate)}>{planDate > today ? `Upcoming · ${formatDate(planDate, true)}` : savedDate ? `Open ${formatDate(planDate, true)} workout` : planDate < today ? `Log workout from ${formatDate(planDate, true)}` : 'Start workout'}<ArrowRight size={18}/></button>
+            {planDate !== today && <button className="secondary" onClick={() => start(day.id, today)}>Do this workout today</button>}
+          </div>
+        </section>
+        <aside className="dashboard-aside"><section className="panel weekly-panel"><div className="section-title"><h3>This week</h3><span className="blue-dot"/></div><div className="week-tally"><strong>{weekDone}<span> / 5</span></strong><span>sessions<br/>in the book</span></div><div className="week-bars">{PROGRAM.map(d => <div key={d.id} className={loggedDates.has(d.id) ? 'filled' : ''}><span>{d.name[0]}</span></div>)}</div><p>{weekDone === 5 ? 'Your week is complete. Make room for recovery.' : 'Every logged session is a step forward.'}</p></section>
         <section className="panel pullup-card"><div className="section-title"><h3>One clean rep at a time</h3><ArrowUpRight size={18}/></div><div className="pullup-stat">{data.tests.at(-1)?.reps ?? '—'}<span>max strict pull-ups</span></div><p>{retest.next ? `Next retest: ${formatDate(retest.next, true)}` : 'Log a baseline to start your progression.'}</p><button className="text-button" onClick={() => selectTab('progress')}>View pull-up progression <ChevronRight size={15}/></button></section>
         <section className="weight-glance"><Scale size={21}/><div><small>Latest bodyweight</small><strong>{data.weights.at(-1)?.kg ?? '—'} <span>kg</span></strong></div><button aria-label="Log bodyweight" className="icon-button" onClick={() => selectTab('weight')}><Plus size={19}/></button></section></aside></div>
         <p className="recovery-note"><ShieldCheck size={16}/>Rest days are part of the plan. Thursday & Sunday are yours to recover.</p>
       </>}
-      {tab === 'train' && active && <WorkoutEditor key={active.id} workout={active} previous={data.workouts.filter(w => w.completed && w.date < active.date).sort((a, b) => b.date.localeCompare(a.date))} dirty={dirty} busy={busy} today={today} actionError={error} onDownload={() => download(active, `repbook-draft-${active.date}.json`)} deviceState={mode === 'live' && device.current ? deviceSaved === 'saving' ? 'Saving device draft…' : deviceSaved === 'error' ? 'Device save failed' : dirty ? 'Device draft · save to sync' : deviceView?.pending.some(p => p.change.action === 'workout' && p.change.value.id === active.id) ? 'Saved on device · pending sync' : active.version ? 'Saved to cloud' : 'Device draft' : undefined} onUpdate={update} onSave={saveWorkout} onClose={() => void run(closeWorkout)} onTimer={seconds => { setRestRemaining(seconds); setRestUntil(Date.now() + seconds * 1000); }} onDate={date => start(active.day, date)}/>}
+      {editing && <WorkoutEditor key={editing.id} workout={editing}
+        previous={data.workouts.filter(w => w.completed && w.date < editing.date).sort((a, b) => b.date.localeCompare(a.date))}
+        dirty={editing === active && dirty} busy={busy} today={today} actionError={error} fromHistory={tab === 'history'}
+        onDownload={() => download(editing, `repbook-draft-${editing.date}.json`)}
+        deviceState={mode === 'live' && device.current ? editing === active && deviceSaved === 'saving' ? 'Saving device draft…' : editing === active && deviceSaved === 'error' ? 'Device save failed' : editing === active && dirty ? 'Device draft · save to sync' : deviceView?.pending.some(p => p.change.action === 'workout' && p.change.value.id === editing.id) ? 'Saved on device · pending sync' : editing.version ? 'Saved to cloud' : 'Device draft' : undefined}
+        onUpdate={update} onSave={saveWorkout} onClose={() => void run(closeWorkout)}
+        onTimer={seconds => { setRestRemaining(seconds); setRestUntil(Date.now() + seconds * 1000); }}
+        onDate={date => start(editing.day, date, tab === 'history')}/>}
       {tab === 'progress' && <Progress data={data} busy={busy} today={today} retest={retest} onSave={value => saveEntry('test', value)} onDelete={date => remove('test', date)}/>}
       {tab === 'weight' && <Weight data={data} busy={busy} today={today} onSave={value => saveEntry('weight', value)} onDelete={date => remove('weight', date)}/>}
-      {tab === 'history' && <><div className="page-heading"><div><span className="quiet-label">The work adds up</span><h1 id="page-title">Your training book.</h1><p>Every session, with the details that matter.</p></div><span className="count-badge">{data.workouts.filter(w => w.completed).length} completed</span></div><section className="panel history-list">{!data.workouts.length ? <Empty icon={BookOpen} title="A fresh page." text="Your first saved workout will appear here."/> : data.workouts.map(w => { const d = PROGRAM.find(d => d.id === w.day)!; return <article className="history-row" key={w.id}><span className={`history-symbol ${w.completed ? '' : 'draft'}`}>{w.completed ? <Check size={20}/> : <Clock3 size={20}/>}</span><button className="history-open" onClick={() => start(w.day, w.date)}><strong>{d.title}</strong><span>{formatDate(w.date, true)} · {w.sets.filter(s => s.done).length} logged sets · {w.completed ? 'Completed' : 'Draft'}</span></button><button className="icon-button" aria-label={`Open ${d.title} on ${w.date}`} onClick={() => start(w.day, w.date)}><ChevronRight size={19}/></button><button className="icon-button danger" disabled={busy} aria-label={`Delete ${d.title} on ${w.date}`} onClick={() => remove('workout', w.id, w.version)}><Trash2 size={17}/></button></article>; })}</section></>}
+      {tab === 'history' && !editing && <><div className="page-heading"><div><span className="quiet-label">The work adds up</span><h1 id="page-title">Your training book.</h1><p>Every session, with the details that matter.</p></div><span className="count-badge">{data.workouts.filter(w => w.completed).length} completed</span></div><section className="panel history-list">{!data.workouts.length ? <Empty icon={BookOpen} title="A fresh page." text="Your first saved workout will appear here."/> : data.workouts.map(w => { const d = PROGRAM.find(d => d.id === w.day)!; return <article className="history-row" key={w.id}><span className={`history-symbol ${w.completed ? '' : 'draft'}`}>{w.completed ? <Check size={20}/> : <Clock3 size={20}/>}</span><button className="history-open" onClick={() => openHistory(w.id)}><strong>{d.title}</strong><span>{formatDate(w.date, true)} · {w.sets.filter(s => s.done).length} logged sets · {w.completed ? 'Completed' : 'Draft'}</span></button><button className="icon-button" aria-label={`Open ${d.title} on ${w.date}`} onClick={() => openHistory(w.id)}><ChevronRight size={19}/></button><button className="icon-button danger" disabled={busy} aria-label={`Delete ${d.title} on ${w.date}`} onClick={() => remove('workout', w.id, w.version)}><Trash2 size={17}/></button></article>; })}</section></>}
       {tab === 'account' && <><div className="page-heading"><div><span className="quiet-label">Your book belongs to you</span><h1 id="page-title">Account & data.</h1><p>{mode === 'demo' ? 'You’re exploring sample data.' : email}</p></div><ShieldCheck size={30} className="blue"/></div><div className="account-grid"><section className="panel account-card"><ShieldCheck size={24}/><h2>Private by design</h2><p>{mode === 'demo' ? 'Demo data lives in memory and resets when you refresh.' : 'Your data is stored in your private database and is available only to your verified account.'}</p><p>Sign-in uses an emailed link, or a code when configured. Session cookies are HttpOnly. Encrypted recovery copies and pending saves are stored in this browser. Signing out erases them from this device.</p><button className="secondary" disabled={busy} onClick={() => void run(signOut)}><LogOut size={17}/>{mode === 'demo' ? 'Leave demo' : 'Sign out'}</button></section><section className="panel account-card"><Download size={24}/><h2>Keep a copy</h2><p>Download your workout logs, bodyweight entries and pull-up tests as a JSON file. Keep the download somewhere private.</p><button className="primary" onClick={() => download({ exportedAt: new Date().toISOString(), units: 'kg', ...data }, `repbook-${today}.json`)}><Download size={17}/>Export my data</button><hr/><h3>Want to remove an entry?</h3><p>Delete individual records from History, Bodyweight or Progress. To erase the entire account, delete its user in Supabase Authentication; database records are deleted with it.</p></section></div></>}
     </main><footer className="app-footer"><span>repbook. <span>Small steps. Lasting strength.</span></span><span><ShieldCheck size={13}/>{mode === 'demo' ? 'Sample data' : 'Private & personal'}</span></footer></div>
     <nav className="bottom-nav" aria-label="Mobile navigation">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => selectTab(t.id)}><t.icon size={21}/><span>{t.name}</span></button>)}</nav>

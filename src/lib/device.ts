@@ -2,7 +2,7 @@ import { Data, Workout } from './domain';
 import { ApiError, Mutation, applyMutation, request } from './mutations';
 
 type Identity = { userId: string; email: string; verifiedAt: number };
-export type Draft = { key: string; workout: Workout; dirty: boolean; restUntil: number | null; updatedAt: number };
+export type Draft = { key: string; workout: Workout; dirty: boolean; restUntil: number | null; updatedAt: number; fromHistory?: boolean };
 export type Pending = { sequence: number; id: string; owner: string; change: Mutation; error?: string };
 type Sealed = { iv: Uint8Array; ciphertext: ArrayBuffer };
 type QueueRow = { sequence?: number; id: string; owner: string; sealed: Sealed };
@@ -139,9 +139,9 @@ export class DeviceSession {
   async ownDraft(): Promise<Draft | null> { return this.identity ? this.read<Draft>(this.draftKey()) : null; }
   recover(draft: Draft) { this.sourceDraft = draft; }
 
-  saveDraft(workout: Workout, dirty: boolean, restUntil: number | null): Promise<void> {
+  saveDraft(workout: Workout, dirty: boolean, restUntil: number | null, fromHistory = false): Promise<void> {
     if (this.ended) return Promise.reject(new Error('This device is locked.'));
-    const draft: Draft = { key: this.draftKey(), workout: structuredClone(workout), dirty, restUntil, updatedAt: Date.now() };
+    const draft: Draft = { key: this.draftKey(), workout: structuredClone(workout), dirty, restUntil, fromHistory, updatedAt: Date.now() };
     const writing = this.writes.catch(() => {}).then(async () => {
       const sealed = await this.seal(draft, draft.key);
       const transaction = this.db.transaction('records', 'readwrite');
@@ -180,14 +180,14 @@ export class DeviceSession {
     return pending;
   }
 
-  async enqueue(change: Mutation, draft?: { workout: Workout; restUntil: number | null } | null): Promise<void> {
+  async enqueue(change: Mutation, draft?: Pick<Draft, 'workout' | 'restUntil' | 'fromHistory'> | null): Promise<void> {
     if (!this.identity) throw new Error('Sign in before recording on this device.');
     const id = crypto.randomUUID();
     const sealed = await this.seal({ change }, `queue:${id}`);
     // This transaction stores the full current record; an earlier failed draft must not
     // prevent recovery once storage is available. A new failure still rejects the save.
     await this.writes.catch(() => {});
-    const nextDraft = draft ? { key: this.draftKey(), workout: draft.workout, dirty: false, restUntil: draft.restUntil, updatedAt: Date.now() } : null;
+    const nextDraft = draft ? { ...draft, key: this.draftKey(), dirty: false, updatedAt: Date.now() } : null;
     const draftSealed = nextDraft ? await this.seal(nextDraft, nextDraft.key) : null;
     const transaction = this.db.transaction(['queue', 'records'], 'readwrite');
     const done = committed(transaction);

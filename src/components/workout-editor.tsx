@@ -5,15 +5,15 @@ import { PROGRAM, SetLog, Workout, formatDate, progression, target, workoutInput
 
 type Props = {
   workout: Workout; previous: Workout[]; dirty: boolean; busy: boolean; today: string;
-  deviceState?: string; actionError: string;
-  onUpdate: (workout: Workout) => void;
+  deviceState?: string; actionError: string; fromHistory: boolean;
+  onUpdate: (workout: Workout) => boolean;
   onSave: (workout: Workout, finish: boolean) => Promise<boolean>;
   onClose: () => void; onTimer: (seconds: number) => void;
   onDate: (date: string) => void; onDownload: () => void;
 };
 type Validation = { message: string; exercise?: string; index?: number };
 
-export default function WorkoutEditor({ workout: w, previous, dirty, busy, today, deviceState, actionError, onUpdate, onSave, onClose, onTimer, onDate, onDownload }: Props) {
+export default function WorkoutEditor({ workout: w, previous, dirty, busy, today, deviceState, actionError, fromHistory, onUpdate, onSave, onClose, onTimer, onDate, onDownload }: Props) {
   const day = PROGRAM.find(day => day.id === w.day)!;
   const previousSession = previous.find(workout => workout.day === w.day);
   const done = w.sets.filter(set => set.done).length;
@@ -45,7 +45,9 @@ export default function WorkoutEditor({ workout: w, previous, dirty, busy, today
       : { message: issue.message });
   }
   function update(next: Workout) {
-    setValidation(null); setReview(false); onUpdate(next);
+    if (!onUpdate(next)) return false;
+    setValidation(null); setReview(false);
+    return true;
   }
   function change(exercise: string, index: number, key: keyof SetLog, value: number | boolean | null) {
     const set = w.sets.find(set => set.exercise === exercise && set.index === index)!;
@@ -57,9 +59,9 @@ export default function WorkoutEditor({ workout: w, previous, dirty, busy, today
       const candidate = { ...w, sets: [changed], completed: false };
       const result = workoutInput.safeParse(candidate);
       if (!result.success) { reportIssue(result.error.issues[0], candidate); return; }
-      onTimer(day.exercises.find(exercise => exercise.id === set.exercise)!.rest);
     }
-    update({ ...w, completed: key === 'done' && value === false ? false : w.completed, sets: w.sets.map(row => row === set ? changed : row) });
+    const accepted = update({ ...w, completed: key === 'done' && value === false ? false : w.completed, sets: w.sets.map(row => row === set ? changed : row) });
+    if (accepted && key === 'done' && value === true) onTimer(day.exercises.find(exercise => exercise.id === set.exercise)!.rest);
   }
 
   const entered = w.sets.filter(set => !set.done && [set.load, set.reps, set.seconds].some(value => value !== null));
@@ -89,7 +91,7 @@ export default function WorkoutEditor({ workout: w, previous, dirty, busy, today
   }
 
   return <div className="workout-editor">
-    <button className="back-button" onClick={onClose} disabled={busy}><ChevronLeft size={17}/>Back to plan</button>
+    <button className="back-button" onClick={onClose} disabled={busy}><ChevronLeft size={17}/>{fromHistory ? 'Back to History' : 'Back to plan'}</button>
     <div className="page-heading workout-heading">
       <div><span className="quiet-label">{day.name} plan · {w.completed ? 'Completed session' : 'Workout in progress'}</span><h1 id="page-title">{day.title}</h1><p>{day.focus}</p></div>
       <span className={dirty ? 'save-state unsaved' : 'save-state'}>{deviceState || (dirty ? 'Unsaved changes' : w.version ? 'Saved to your book' : 'Not yet saved')}</span>

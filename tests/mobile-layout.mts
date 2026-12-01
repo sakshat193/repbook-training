@@ -76,12 +76,29 @@ try {
   }
   await nav().getByRole('button', { name: 'Train', exact: true }).click();
   await page.getByRole('button', { name: 'Back to plan', exact: true }).click();
-  await page.getByRole('button', { name: /Fri/ }).click();
+  const friday = page.getByRole('button', { name: /^Fri/ });
+  await friday.click();
+  await expect(friday).not.toContainText('Logged');
   await expect(page.getByRole('button', { name: /Upcoming/ })).toBeDisabled();
   await openToday();
   await expect(page.getByLabel('Performed on', { exact: true })).toHaveValue('2026-11-05');
   await page.getByLabel('Performed on', { exact: true }).fill('2026-11-06');
   await expect(page.locator('.workout-feedback')).toContainText('Future results cannot be logged');
+  await expect(page.getByLabel('Performed on', { exact: true })).toHaveValue('2026-11-05');
+  await page.getByRole('spinbutton', { name: 'Strict pull-ups set 1 reps', exact: true }).fill('1');
+  await page.getByRole('button', { name: 'Log Strict pull-ups set 1', exact: true }).click();
+  await page.getByRole('button', { name: /Skip/ }).click();
+  await page.getByRole('textbox', { name: 'Session notes', exact: true }).fill('First set felt strong.');
+  await page.getByRole('button', { name: 'Save progress', exact: true }).click();
+  await page.getByRole('button', { name: 'Back to plan', exact: true }).click();
+  await expect(friday).not.toContainText('Logged');
+  await openToday();
+  await page.getByRole('button', { name: 'Finish workout', exact: true }).click();
+  await page.getByRole('button', { name: 'Finish 1 logged set only', exact: true }).click();
+  await expect(friday).toContainText('Logged');
+  await expect(page.locator('.week-pill')).toContainText('4/5');
+  await expect(page.getByText('Logged on Nov 5.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Open Nov 5 workout', exact: true }).click();
   await expect(page.getByLabel('Performed on', { exact: true })).toHaveValue('2026-11-05');
   await page.getByRole('button', { name: 'Back to plan', exact: true }).click();
   await page.getByRole('button', { name: /Mon/ }).click();
@@ -89,6 +106,11 @@ try {
   await expect(page.getByLabel('Performed on', { exact: true })).toHaveValue('2026-11-02');
   await page.clock.fastForward(120000);
   await expect(page.getByLabel('Performed on', { exact: true })).toHaveAttribute('max', '2026-11-06');
+  await page.getByRole('button', { name: 'Back to plan', exact: true }).click();
+  await friday.click();
+  await openToday();
+  await expect(page.getByLabel('Performed on', { exact: true })).toHaveValue('2026-11-06');
+  await expect(page.getByRole('region', { name: /Last session.*notes/ })).toContainText('First set felt strong.');
   assert.deepEqual(errors, []);
-  console.log('PASS: five workout templates, 320–844px, intrinsic date sizing, long previous metrics, adjacent forms, calendar preview/backfill/makeup and India midnight in a different browser timezone.');
+  console.log('PASS: five workout templates, 320–844px, intrinsic date sizing, long previous metrics, adjacent forms, calendar preview/backfill, makeup completion and notes, and India midnight in a different browser timezone.');
 } finally { await browser.close(); }

@@ -2,6 +2,13 @@
 
 A responsive, private workout and bodyweight journal for the supplied five-day program. Built with Next.js, React and Supabase Postgres for Vercel.
 
+## Documentation
+
+- [Bug log](docs/bug-log.md) tracks open, fixed locally, and shipped issues.
+- [Documentation plan](docs/documentation-plan.md) explains how to record new findings and verify fixes.
+- [History and Train navigation review](docs/navigation-review.md) explains the Chrome Back and Forward issue.
+- [Mobile layout and dates](MOBILE-DATE-REVIEW.md) and [workout logging](WORKOUT-UX-REVIEW.md) contain earlier investigations.
+
 ## Included
 
 - Monday push; Tuesday pull-up progression/back; Wednesday legs/abs; Friday upper/pull-up practice; Saturday legs/shoulders/abs.
@@ -10,6 +17,12 @@ A responsive, private workout and bodyweight journal for the supplied five-day p
 - Dated bodyweight, seven-day logged-entry average, trend and deletion.
 - Pull-up maximum tests and four-week reminders, with conservative 48-hour recovery guidance.
 - Private JSON export. A clearly marked demo uses sample data in memory and resets on refresh.
+
+## Using Repbook
+
+- Open a workout from **Train**. **Last session's notes** shows notes from the latest earlier completed session for the same plan, including a session performed on a different weekday.
+- Open an older workout from **History** and scroll to **Session notes** to see what you wrote for that specific session. Use **Back to History** or your browser Back button to return to the list.
+- Use **Do this workout today** for a makeup session and keep the actual date in **Performed on**. Use **Finish workout** to record a completed session.
 
 ## Run locally
 
