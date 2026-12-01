@@ -51,7 +51,9 @@ insert into private.app_owner(email) values ('you@example.com');
 
 ## Deploy to Vercel
 
-Import this directory as a Next.js project or run `npx vercel --prod` from it. Configure these server-only variables for Production (and separately for Preview if wanted):
+Connect the GitHub repository to the Vercel project and set `main` as the production branch. GitHub Actions runs tests and TypeScript checks on pull requests and pushes to `main`. Vercel builds automatically on pushes to `main` and runs tests before building.
+
+Configure these server-only variables for Production (and separately for Preview if wanted):
 
 ```text
 SUPABASE_URL=https://PROJECT.supabase.co
