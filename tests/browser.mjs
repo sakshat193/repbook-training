@@ -1,0 +1,96 @@
+import { chromium } from '@playwright/test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+const base = process.env.TEST_URL || 'http://127.0.0.1:3000';
+const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const errors = [];
+const page = await browser.newPage({ viewport: { width: 1440, height: 1050 } });
+page.on('pageerror', e => errors.push(e.message));
+page.on('dialog', d => d.accept());
+const response = await page.goto(base);
+assert.equal(response.status(), 200);
+const invalidLink = await page.request.get(`${base}/auth/callback`, { maxRedirects: 0 });
+assert.equal(invalidLink.status(), 307);
+assert.match(invalidLink.headers().location, /auth_error=1/);
+const csp = response.headers()['content-security-policy'];
+assert.match(csp, /nonce-/); assert.match(csp, /frame-ancestors 'none'/); assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
+assert.equal(response.headers()['x-content-type-options'], 'nosniff');
+await page.getByRole('button', { name: 'Explore the demo' }).click();
+await page.getByRole('heading', { name: 'Make your next rep count.' }).waitFor();
+await page.screenshot({ path: path.resolve('../repbook-desktop.png'), fullPage: true });
+await page.setViewportSize({ width: 390, height: 844 });
+await page.screenshot({ path: path.resolve('../repbook-preview-mobile.png'), fullPage: false });
+await page.setViewportSize({ width: 1440, height: 1050 });
+const nav = page.getByRole('navigation', { name: 'Main navigation', exact: true });
+await page.getByRole('button', { name: /Mon/ }).click();
+await page.getByRole('button', { name: /Do this workout today|Start workout|Open today/ }).click();
+await page.getByRole('spinbutton', { name: 'Incline dumbbell press set 1 weight kg', exact: true }).fill('15');
+await page.getByRole('spinbutton', { name: 'Incline dumbbell press set 1 reps', exact: true }).fill('10');
+await page.getByRole('button', { name: 'Log Incline dumbbell press set 1', exact: true }).click();
+await page.getByRole('button', { name: 'Skip', exact: false }).click();
+await page.getByRole('button', { name: 'Save progress', exact: true }).click();
+await page.getByText('Saved to your book', { exact: true }).waitFor();
+await nav.getByRole('button', { name: 'History', exact: true }).click();
+await page.getByRole('button', { name: /Push.*1 logged sets.*Draft/ }).click();
+assert.equal(await page.getByRole('spinbutton', { name: 'Incline dumbbell press set 1 weight kg', exact: true }).inputValue(), '15');
+await page.getByRole('button', { name: 'Finish workout', exact: true }).click();
+await page.getByRole('button', { name: 'Finish 1 logged set only', exact: true }).click();
+await page.getByRole('heading', { name: 'Make your next rep count.' }).waitFor();
+await nav.getByRole('button', { name: 'Bodyweight', exact: true }).click();
+await page.getByRole('spinbutton', { name: 'Bodyweight (kg)', exact: true }).fill('71.25');
+await page.getByRole('button', { name: 'Save weight', exact: true }).click();
+await page.getByText('71.25', { exact: false }).first().waitFor();
+await nav.getByRole('button', { name: 'Progress', exact: true }).click();
+await page.getByLabel('Choose exercise', { exact: true }).selectOption('assisted-pullup');
+await page.getByRole('spinbutton', { name: 'Clean reps', exact: true }).fill('3');
+await page.getByRole('button', { name: 'Save test', exact: true }).click();
+await page.getByText('3 reps', { exact: true }).first().waitFor();
+for (const width of [360, 390, 768, 1024, 1440]) {
+  await page.setViewportSize({ width, height: 900 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `overflow at ${width}`);
+}
+await page.setViewportSize({ width: 390, height: 844 });
+const mobile = page.getByRole('navigation', { name: 'Mobile navigation', exact: true });
+await mobile.getByRole('button', { name: 'Train', exact: true }).click();
+await page.getByRole('button', { name: /Tue/ }).click();
+await page.screenshot({ path: path.resolve('../repbook-mobile.png'), fullPage: true });
+await page.getByRole('button', { name: /Do this workout today|Start workout|Open today/ }).click();
+await page.getByRole('spinbutton', { name: 'Negative pull-ups set 1 reps', exact: true }).fill('3');
+await page.getByRole('spinbutton', { name: 'Negative pull-ups set 1 seconds per descent', exact: true }).fill('5');
+await page.getByRole('button', { name: 'Log Negative pull-ups set 1', exact: true }).click();
+await page.getByRole('button', { name: 'Skip', exact: false }).click();
+await page.getByRole('spinbutton', { name: 'Long-lever rocking plank set 1 seconds', exact: true }).fill('30');
+await page.getByRole('button', { name: 'Log Long-lever rocking plank set 1', exact: true }).click();
+await page.getByRole('button', { name: 'Skip', exact: false }).click();
+assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'workout editor overflow');
+await page.screenshot({ path: path.resolve('../repbook-workout-mobile.png'), fullPage: true });
+await page.getByRole('button', { name: 'Save progress', exact: true }).click();
+await page.getByText('Saved to your book', { exact: true }).waitFor();
+await page.getByRole('button', { name: 'Back to plan', exact: true }).click();
+await page.getByRole('button', { name: /Wed/ }).click();
+await page.getByRole('button', { name: /Do this workout today|Start workout|Open today/ }).click();
+await page.getByRole('spinbutton', { name: 'Cycling or incline walking set 1 minutes', exact: true }).fill('25');
+await page.getByRole('button', { name: 'Log Cycling or incline walking set 1', exact: true }).click();
+await page.getByRole('button', { name: 'Skip', exact: false }).click();
+await page.getByRole('button', { name: 'Save progress', exact: true }).click();
+await page.getByText('Saved to your book', { exact: true }).waitFor();
+assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), [], 'health data must not enter localStorage');
+assert.equal(errors.length, 0, `Browser errors: ${errors.join(', ')}`);
+const cross = await page.request.post(`${base}/api/data`, { headers: { Origin: 'https://attacker.example' }, data: { action: 'weight', value: { date: '2026-01-01', kg: 70 } } });
+assert.equal(cross.status(), 403);
+const offsetWorkout = await page.request.post(`${base}/api/data`, { headers: { Origin: base }, data: {
+  action: 'workout', value: {
+    id: crypto.randomUUID(), day: 'monday', date: '2026-01-01',
+    sets: [{ exercise: 'incline-press', index: 0, reps: 10, load: 15, seconds: null, done: true }],
+    notes: '', startedAt: '2026-01-01T06:00:00.123456+00:00', duration: 0, version: 0, completed: true
+  }
+} });
+assert.equal(offsetWorkout.status(), 401, 'Database timestamp passes API validation and still requires authentication; no record is written');
+const todayIndia = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const tomorrow = new Date(`${todayIndia}T12:00:00Z`); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+const future = await page.request.post(`${base}/api/data`, { headers: { Origin: base }, data: { action: 'weight', value: { date: tomorrow.toISOString().slice(0,10), kg: 70 } } });
+assert.equal(future.status(), 400, 'Future dates must fail API validation even when bypassing the picker');
+const large = await page.request.post(`${base}/api/auth`, { headers: { Origin: base, 'Content-Type': 'application/json' }, data: JSON.stringify({ padding: 'x'.repeat(40000) }) });
+assert.equal(large.status(), 413);
+console.log('PASS: demo logging, save/resume, finish, weight, progression, mobile negative/timed/cardio sets, five widths, CSP, CSRF, body limit, localStorage and zero browser errors.');
+await browser.close();
